@@ -156,12 +156,21 @@ fn handle_stream_activity(
         "Activity detected"
     );
     let new_deadline = calculate_new_deadline(timeouts.absolute_deadline, timeouts.activity);
-    
-    if *current_deadline < timeouts.absolute_deadline && new_deadline != *current_deadline {
-        debug!(old = ?*current_deadline, new = ?new_deadline, "Updating deadline");
-        *current_deadline = new_deadline;
+    let min_deadline = std::cmp::min(
+        timeouts.absolute_deadline,
+        timeouts.start_time + timeouts.minimum,
+    );
+    let effective_deadline = std::cmp::max(new_deadline, min_deadline);
+
+    if effective_deadline > *current_deadline {
+        debug!(old = ?*current_deadline, new = ?effective_deadline, "Updating deadline");
+        *current_deadline = effective_deadline;
     } else {
-        debug!(deadline = ?*current_deadline, "Deadline remains unchanged (likely at absolute limit or no change)");
+        debug!(
+            deadline = ?*current_deadline,
+            candidate = ?effective_deadline,
+            "Deadline remains unchanged (already >= candidate or at absolute limit)"
+        );
     }
 }
 
@@ -1073,6 +1082,62 @@ fn test_handle_stream_activity_no_update_at_absolute_limit() {
         current_deadline, absolute_deadline,
         "Current deadline should remain unchanged when at the absolute limit"
     );
+}
+
+#[test]
+fn test_handle_stream_activity_does_not_shorten_deadline_below_minimum() {
+    let start_time = Instant::now();
+    let minimum = Duration::from_secs(5);
+    let activity = Duration::from_secs(1);
+    let absolute_deadline = start_time + Duration::from_secs(10);
+    let initial_deadline = start_time + minimum;
+    let mut current_deadline = initial_deadline;
+
+    let timeouts = TimeoutConfig {
+        minimum,
+        maximum: Duration::from_secs(10),
+        activity,
+        start_time,
+        absolute_deadline,
+    };
+
+    handle_stream_activity(10, "stdout", &mut current_deadline, &timeouts);
+
+    assert_eq!(
+        current_deadline, initial_deadline,
+        "Early activity must not shorten deadline below minimum_timeout"
+    );
+}
+
+#[test]
+fn test_early_output_respects_minimum_timeout() {
+    run_async_test(|| async {
+        let mut cmd = StdCommand::new("sh");
+        cmd.arg("-c").arg("echo 'starting'; sleep 5");
+
+        let min_timeout = Duration::from_millis(1500);
+        let max_timeout = Duration::from_secs(5);
+        let activity_timeout = Duration::from_millis(200);
+
+        let result = run_command_with_timeout(cmd, min_timeout, max_timeout, activity_timeout)
+            .await
+            .expect("Command failed unexpectedly");
+
+        assert_eq!(result.stdout, b"starting\n");
+        assert!(result.timed_out, "Should have timed out");
+        assert!(
+            result.duration >= min_timeout,
+            "Duration ({:?}) should be >= min_timeout ({:?}) even after early output",
+            result.duration,
+            min_timeout
+        );
+        assert!(
+            result.duration < min_timeout + Duration::from_millis(750),
+            "Duration ({:?}) should stay close to min_timeout ({:?})",
+            result.duration,
+            min_timeout
+        );
+    });
 }
 
     // ----- tests for run_command_loop -----
