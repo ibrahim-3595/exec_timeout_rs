@@ -44,7 +44,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-command-timeout = "0.1.0" # Replace with the desired version from crates.io
+command_timeout = "0.1.3" # Replace with the desired version from crates.io
 # Required dependencies if you don't already have them
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
